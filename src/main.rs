@@ -442,7 +442,7 @@ fn sonify_simulation(
         freq_min,
         freq_max,
         frame_duration,
-        volume: 0.7,
+        volume: 0.9,
         harmonics,
         noise,
     };

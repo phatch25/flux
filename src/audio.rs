@@ -100,7 +100,7 @@ impl Default for SonifyParams {
             freq_min: 80.0,
             freq_max: 800.0,
             frame_duration: 0.05,  // 20 fps = 50ms per frame
-            volume: 0.7,
+            volume: 0.9,
             harmonics: true,
             noise: true,
         }
@@ -144,23 +144,20 @@ pub fn sonify_to_wav(
         // Frequency based on vorticity
         let freq = params.freq_min + vort_norm * (params.freq_max - params.freq_min);
 
-        // Amplitude based on energy and density
-        let amp = energy_norm * 0.5 + density_norm * 0.5;
+        // Amplitude based on energy and density (with minimum floor)
+        let amp = (energy_norm * 0.6 + density_norm * 0.4).max(0.3);
 
-        // Stereo pan based on density position
-        let pan = sound.density_x; // 0 = left, 1 = right
+        // Stereo pan based on density position (keep some in both channels)
+        let pan = 0.3 + sound.density_x * 0.4; // Range 0.3 to 0.7
 
         for sample_idx in 0..samples_per_frame {
-            // Smooth transitions between frames
-            let t = sample_idx as f32 / samples_per_frame as f32;
-
-            // Base waveform (saw-ish for richness)
-            let base = (phase * 2.0 - 1.0) * 0.5 + (phase * 2.0 * PI).sin() * 0.5;
+            // Base waveform - pure sine for clarity
+            let base = (phase * 2.0 * PI).sin();
 
             // Harmonics based on turbulence
             let harmonic = if params.harmonics {
-                let h2 = (phase2 * 2.0 * PI).sin() * 0.3 * turb_norm;
-                let h3 = (phase3 * 2.0 * PI).sin() * 0.2 * turb_norm;
+                let h2 = (phase2 * 2.0 * PI).sin() * 0.4 * turb_norm;
+                let h3 = (phase3 * 2.0 * PI).sin() * 0.25 * turb_norm;
                 h2 + h3
             } else {
                 0.0
@@ -171,16 +168,16 @@ pub fn sonify_to_wav(
                 // Simple LCG noise
                 noise_state = noise_state.wrapping_mul(1103515245).wrapping_add(12345);
                 let n = (noise_state as f32 / u32::MAX as f32) * 2.0 - 1.0;
-                n * 0.15 * turb_norm
+                n * 0.2 * turb_norm
             } else {
                 0.0
             };
 
             let sample = (base + harmonic + noise_val) * amp * params.volume;
 
-            // Stereo panning
-            let left = sample * (1.0 - pan) * 1.4;
-            let right = sample * pan * 1.4;
+            // Stereo panning (ensure both channels get signal)
+            let left = sample * (1.0 - pan) * 2.0;
+            let right = sample * pan * 2.0;
 
             // Convert to i16
             let left_i16 = (left.clamp(-1.0, 1.0) * 32767.0) as i16;
