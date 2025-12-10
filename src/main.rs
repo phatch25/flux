@@ -5,7 +5,7 @@
 use clap::{Parser, Subcommand};
 use flux::{
     apply_frame_behavior, get_preset, list_presets, render_ascii_color,
-    ColorMap, FluidGrid, GifExporter, VisMode,
+    sonify_to_wav, ColorMap, FluidGrid, FluidSound, GifExporter, SonifyParams, VisMode,
 };
 use std::path::PathBuf;
 use std::thread;
@@ -98,6 +98,45 @@ enum Commands {
 
     /// Show information about the simulation
     Info,
+
+    /// Sonify a fluid simulation to WAV audio
+    Sonify {
+        /// Output WAV file path
+        #[arg(short, long, default_value = "fluid.wav")]
+        output: PathBuf,
+
+        /// Preset to use
+        #[arg(short, long, default_value = "vortex")]
+        preset: String,
+
+        /// Grid resolution
+        #[arg(short, long, default_value = "64")]
+        resolution: usize,
+
+        /// Number of simulation frames
+        #[arg(short, long, default_value = "300")]
+        frames: usize,
+
+        /// Minimum frequency (Hz)
+        #[arg(long, default_value = "80")]
+        freq_min: f32,
+
+        /// Maximum frequency (Hz)
+        #[arg(long, default_value = "800")]
+        freq_max: f32,
+
+        /// Duration per frame in seconds
+        #[arg(long, default_value = "0.05")]
+        frame_duration: f32,
+
+        /// Disable harmonics
+        #[arg(long)]
+        no_harmonics: bool,
+
+        /// Disable noise
+        #[arg(long)]
+        no_noise: bool,
+    },
 }
 
 fn main() {
@@ -147,6 +186,30 @@ fn main() {
 
         Commands::Info => {
             print_info();
+        }
+
+        Commands::Sonify {
+            output,
+            preset,
+            resolution,
+            frames,
+            freq_min,
+            freq_max,
+            frame_duration,
+            no_harmonics,
+            no_noise,
+        } => {
+            sonify_simulation(
+                &output,
+                &preset,
+                resolution,
+                frames,
+                freq_min,
+                freq_max,
+                frame_duration,
+                !no_harmonics,
+                !no_noise,
+            );
         }
     }
 }
@@ -327,4 +390,76 @@ Examples:
 
 Created by Claude (Anthropic)
 "#);
+}
+
+fn sonify_simulation(
+    output: &PathBuf,
+    preset_name: &str,
+    resolution: usize,
+    frames: usize,
+    freq_min: f32,
+    freq_max: f32,
+    frame_duration: f32,
+    harmonics: bool,
+    noise: bool,
+) {
+    let preset = match get_preset(preset_name) {
+        Some(p) => p,
+        None => {
+            eprintln!("Unknown preset: {}", preset_name);
+            std::process::exit(1);
+        }
+    };
+
+    println!("FLUX - Fluid Sonification");
+    println!("=========================");
+    println!("Preset: {} - {}", preset.name, preset.description);
+    println!("Resolution: {}x{}", resolution, resolution);
+    println!("Frames: {} ({:.1}s audio)", frames, frames as f32 * frame_duration);
+    println!("Frequency range: {}-{} Hz", freq_min, freq_max);
+    println!("Output: {}", output.display());
+    println!();
+
+    let mut grid = FluidGrid::new(resolution);
+    preset.setup(&mut grid);
+
+    // Collect audio data from simulation
+    let mut sounds: Vec<FluidSound> = Vec::with_capacity(frames);
+
+    println!("Running simulation...");
+    for frame in 0..frames {
+        apply_frame_behavior(&mut grid, &preset, frame, frames);
+        grid.step();
+
+        sounds.push(FluidSound::from_grid(&grid));
+
+        flux::audio::print_audio_progress(frame + 1, frames);
+    }
+
+    println!("\nWriting audio...");
+
+    let params = SonifyParams {
+        freq_min,
+        freq_max,
+        frame_duration,
+        volume: 0.7,
+        harmonics,
+        noise,
+    };
+
+    match sonify_to_wav(&sounds, output, &params) {
+        Ok(()) => {
+            println!("Done! Audio saved to {}", output.display());
+            println!();
+            println!("What you're hearing:");
+            println!("  - Pitch = total vorticity (swirling intensity)");
+            println!("  - Volume = kinetic energy + density");
+            println!("  - Stereo pan = density center of mass");
+            println!("  - Harmonics/noise = turbulence level");
+        }
+        Err(e) => {
+            eprintln!("Failed to write audio: {}", e);
+            std::process::exit(1);
+        }
+    }
 }
